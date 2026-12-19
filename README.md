@@ -42,3 +42,8 @@ GPL-3.0-or-later; see [LICENSE](LICENSE).
 ![Anonymized Nagios status example](docs/images/nagios-status.png)
 
 *Illustration reconstructed from a hardware or live-monitoring screenshot for privacy; unrelated checks and identifying details were removed.*
+
+## Upstream references
+
+- [RSS 2.0 specification](https://www.rssboard.org/rss-specification)
+- [Atom Syndication Format (RFC 4287)](https://www.rfc-editor.org/rfc/rfc4287)

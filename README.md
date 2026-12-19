@@ -36,3 +36,9 @@ On Unix, `--timeout` is a total feed/audio budget, including redirects and respo
 ## License
 
 GPL-3.0-or-later; see [LICENSE](LICENSE).
+
+## Example Nagios status
+
+![Anonymized Nagios status example](docs/images/nagios-status.png)
+
+*Illustration reconstructed from a hardware or live-monitoring screenshot for privacy; unrelated checks and identifying details were removed.*

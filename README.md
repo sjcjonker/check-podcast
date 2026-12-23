@@ -10,7 +10,16 @@ Minimal Nagios podcast freshness check. Python 3.9+ with system timezone data; n
 
 RSS 2.0 and Atom feeds with dated enclosures are supported. The newest publication timestamp is used, not the feed order.
 
-Without a baseline, the next episode is due one interval after the latest publication. With a baseline, the most recent scheduled slot must have an episode published at or after that slot. Early releases do not satisfy the next slot. Baselines support 12h and 1d with HH:MM, or 7d with a weekday (Mon through Sun) and HH:MM. Schedules follow local wall time.
+Without a baseline, the next episode is due one interval after the latest publication. A default margin of 10% of the nominal interval is applied (12h + 72m, 1d + 2h24m, 7d + 16h48m). The existing warning and critical grace periods apply after this margin. With a baseline, an episode published within 10% before the most recent scheduled slot also satisfies that slot. Baselines support 12h and 1d with HH:MM, or 7d with a weekday (Mon through Sun) and HH:MM. The nominal schedules still follow local wall time, including DST; the margin does not accumulate or change their cadence.
+
+Output identifies checks that ran and their individual results, for example:
+
+```text
+OK - Feed: OK, Audio: OK, Freshness: OK (7d +10%), latest: 2026-12-17 04:00 CET
+OK - Feed: OK, Audio: off, Freshness: off, HEAD: OK, latest: 2026-12-17 04:00 CET
+```
+
+Audio off means no audio bytes were validated. HEAD and Range are reported separately when requested; HEAD is marked skipped when superseded by an audio/range check. On failure, the affected check is marked failed, later checks not performed are skipped, and exception details remain suppressed.
 
 Options:
 - --warning: grace period before WARNING (default 2h)
@@ -36,12 +45,6 @@ On Unix, `--timeout` is a total feed/audio budget, including redirects and respo
 ## License
 
 GPL-3.0-or-later; see [LICENSE](LICENSE).
-
-## Example Nagios status
-
-![Anonymized Nagios status example](docs/images/nagios-status.png)
-
-*Illustration reconstructed from a hardware or live-monitoring screenshot for privacy; unrelated checks and identifying details were removed.*
 
 ## Upstream references
 

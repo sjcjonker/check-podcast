@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 UTC = timezone.utc
 ATOM = "{http://www.w3.org/2005/Atom}"
 LIMIT = 16 * 1024 * 1024
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 class Parser(argparse.ArgumentParser):
@@ -88,30 +88,40 @@ def expected_slot(now, interval, baseline, zone):
     return result
 
 
+def publication_window(interval):
+    minutes = interval // timedelta(minutes=1)
+    for unit, length in (("d", 1440), ("h", 60), ("m", 1)):
+        if minutes % length == 0:
+            return f"{minutes // length}{unit} +10%"
+
+
 def freshness(now, published, interval, baseline, zone, warning, critical):
     if published > now + timedelta(minutes=5):
         raise ValueError("Publication date is in the future")
     if interval is None:
-        return 0, "Feed available (freshness disabled)"
+        return 0, "off"
+    grace = interval / 10
+    window = publication_window(interval)
     if baseline:
         slot = expected_slot(now, interval, baseline, zone)
-        if published >= slot:
-            return 0, "Latest episode is current"
-        overdue = now - slot
+        # Allow early arrivals without changing the nominal wall-clock schedule.
+        if published >= slot - grace:
+            return 0, f"OK ({window})"
+        overdue = now - slot - grace
     else:
-        overdue = now - published - interval
+        overdue = now - published - interval - grace
     if overdue >= critical:
-        return 2, "Episode overdue"
+        return 2, f"overdue ({window})"
     if overdue >= warning:
-        return 1, "Episode overdue"
-    return 0, "Within publication window"
+        return 1, f"overdue ({window})"
+    return 0, f"OK ({window})"
 
 
 def request(url, timeout, headers=None, method=None):
     if not url.lower().startswith(("https://", "http://")):
         raise ValueError("HTTP(S) URL required")
     return urllib.request.urlopen(urllib.request.Request(
-        url, headers={"User-Agent": "check_podcast/0.1", **(headers or {})}, method=method), timeout=timeout)
+        url, headers={"User-Agent": f"check_podcast/{VERSION}", **(headers or {})}, method=method), timeout=timeout)
 
 
 def audio_signature(data):
@@ -128,6 +138,16 @@ def audio_signature(data):
 
 def deadline_expired(*_):
     raise TimeoutError("total feed/audio deadline exceeded")
+
+
+def print_result(status, checks, published, zone, reason=None):
+    details = [f"{name}: {result}" for name, result in checks.items()]
+    if published is not None:
+        details.append(f"latest: {published.astimezone(zone):%Y-%m-%d %H:%M %Z}")
+    if reason:
+        details.append(f"Reason: {reason}")
+    # Nagios treats a pipe as the start of performance data.
+    print(f"{['OK', 'WARNING', 'CRITICAL'][status]} - " + ", ".join(details))
 
 
 def main():
@@ -157,6 +177,15 @@ def main():
             return 0
         print("UNKNOWN - Invalid configuration")
         return 3
+    checks = {"Feed": "skipped",
+              "Audio": "skipped" if args.check_audio or args.check_range else "off",
+              "Freshness": "skipped" if args.interval is not None else "off"}
+    if args.check_head:
+        checks["HEAD"] = "skipped"
+    if args.check_range:
+        checks["Range"] = "skipped"
+    published = None
+    stage = "Feed"
     previous = signal.signal(signal.SIGALRM, deadline_expired)
     try:
         signal.setitimer(signal.ITIMER_REAL, args.timeout)
@@ -165,23 +194,33 @@ def main():
         if len(data) > LIMIT:
             raise ValueError("Feed too large")
         published, audio = latest_episode(data)
-        status, message = freshness(datetime.now(UTC), published, args.interval,
-                                    args.baseline, zone, args.warning, args.critical)
+        checks["Feed"] = "OK"
+        stage = "Freshness"
+        status, checks["Freshness"] = freshness(datetime.now(UTC), published, args.interval,
+                                                args.baseline, zone, args.warning, args.critical)
         if args.check_head and not (args.check_audio or args.check_range):
+            stage = "HEAD"
             with request(audio, args.timeout, method="HEAD") as response:
                 if response.status not in (200, 206) or response.headers.get_content_type() not in ("audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/m4a", "audio/aac", "audio/aacp", "application/octet-stream"):
                     raise ValueError("Unexpected audio HEAD response")
+            checks["HEAD"] = "OK"
         if args.check_audio or args.check_range:
+            stage = "Audio"
             with request(audio, args.timeout, {"Range": "bytes=0-4095"}) as response:
                 if not audio_signature(response.read(4096)):
                     raise ValueError("Unrecognized MP3/M4A audio header")
-                if args.check_range and (response.status != 206 or not response.headers.get("Content-Range", "").startswith("bytes 0-")):
-                    raise ValueError("Audio range unsupported")
-        print(f"{['OK', 'WARNING', 'CRITICAL'][status]} - {message}; latest: {published.astimezone(zone):%Y-%m-%d %H:%M %Z}")
+                checks["Audio"] = "OK"
+                if args.check_range:
+                    stage = "Range"
+                    if response.status != 206 or not response.headers.get("Content-Range", "").startswith("bytes 0-"):
+                        raise ValueError("Audio range unsupported")
+                    checks["Range"] = "OK"
+        print_result(status, checks, published, zone)
         return status
     except Exception as exc:
         # Never print exception details: URLs can contain private feed tokens.
-        print(f"CRITICAL - Feed or audio check failed ({type(exc).__name__})")
+        checks[stage] = "failed"
+        print_result(2, checks, published, zone, type(exc).__name__)
         return 2
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
